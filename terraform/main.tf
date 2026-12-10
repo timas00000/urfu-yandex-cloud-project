@@ -256,3 +256,19 @@ output "vm_public_ip" {
 output "function_id" {
   value = yandex_function.task_logger.id
 }
+
+resource "yandex_storage_object" "style_css" {
+  bucket       = yandex_storage_bucket.frontend_bucket.id
+  key          = "style.css"
+  source       = "${path.module}/../frontend/style.css"
+  content_type = "text/css; charset=utf-8"
+  acl          = "public-read"
+}
+
+resource "yandex_storage_object" "app_js" {
+  bucket       = yandex_storage_bucket.frontend_bucket.id
+  key          = "app.js"
+  source       = "${path.module}/../frontend/app.js"
+  content_type = "application/javascript; charset=utf-8"
+  acl          = "public-read"
+}

@@ -4,23 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Менеджер задач — Проект УрФУ</title>
-    <style>
-        body { font-family: system-ui, -apple-system, sans-serif; max-width: 700px; margin: 40px auto; padding: 0 20px; background: #f4f6f9; color: #333; }
-        h1 { text-align: center; color: #1a202c; }
-        .card { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 20px; }
-        .form-group { display: flex; gap: 10px; flex-wrap: wrap; }
-        input { flex: 1; padding: 10px; border: 1px solid #cbd5e0; border-radius: 6px; font-size: 14px; }
-        button { padding: 10px 18px; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; transition: 0.2s; }
-        .btn-primary { background: #3182ce; color: white; }
-        .btn-primary:hover { background: #2b6cb0; }
-        .btn-done { background: #48bb78; color: white; padding: 6px 12px; font-size: 13px; }
-        .btn-edit { background: #ed8936; color: white; padding: 6px 12px; font-size: 13px; }
-        .btn-del { background: #e53e3e; color: white; padding: 6px 12px; font-size: 13px; }
-        .task-item { display: flex; justify-content: space-between; align-items: center; padding: 14px; border-bottom: 1px solid #edf2f7; }
-        .task-item:last-child { border-bottom: none; }
-        .task-done { text-decoration: line-through; color: #a0aec0; }
-        .actions { display: flex; gap: 6px; }
-    </style>
+    <link rel="stylesheet" href="style.css">
 </head>
 <body>
     <h1>Облачный менеджер задач</h1>
@@ -32,74 +16,6 @@
         </div>
     </div>
     <div class="card" id="task-list">Загрузка задач...</div>
-
-    <script>
-        const API_URL = 'http://89.169.156.182/api/tasks';
-
-        async function loadTasks() {
-            const res = await fetch(API_URL);
-            const tasks = await res.json();
-            const list = document.getElementById('task-list');
-            if (!tasks.length) {
-                list.innerHTML = '<p style="text-align:center;color:#718096;">Задач пока нет. Добавьте первую!</p>';
-                return;
-            }
-            list.innerHTML = tasks.map(t => `
-                <div class="task-item">
-                    <div>
-                        <strong class="${t.is_done ? 'task-done' : ''}">${t.title}</strong>
-                        <div style="font-size:13px;color:#718096;">${t.description || ''}</div>
-                    </div>
-                    <div class="actions">
-                        <button class="btn-done" onclick="toggleDone(${t.id}, ${!t.is_done})">${t.is_done ? 'Вернуть' : 'Готово'}</button>
-                        <button class="btn-edit" onclick="editTask(${t.id}, '${t.title.replace(/'/g, "\\'")}', '${(t.description || '').replace(/'/g, "\\'")}')">Изм.</button>
-                        <button class="btn-del" onclick="deleteTask(${t.id})">Удалить</button>
-                    </div>
-                </div>
-            `).join('');
-        }
-
-        async function createTask() {
-            const title = document.getElementById('title').value.trim();
-            const description = document.getElementById('desc').value.trim();
-            if (!title) return alert('Введите название задачи');
-            await fetch(API_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ title, description })
-            });
-            document.getElementById('title').value = '';
-            document.getElementById('desc').value = '';
-            loadTasks();
-        }
-
-        async function toggleDone(id, is_done) {
-            await fetch(`${API_URL}/${id}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ is_done })
-            });
-            loadTasks();
-        }
-
-        async function editTask(id, oldTitle, oldDesc) {
-            const title = prompt('Новое название:', oldTitle);
-            if (title === null || !title.trim()) return;
-            const description = prompt('Новое описание:', oldDesc);
-            await fetch(`${API_URL}/${id}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ title: title.trim(), description: description !== null ? description.trim() : oldDesc })
-            });
-            loadTasks();
-        }
-
-        async function deleteTask(id) {
-            await fetch(`${API_URL}/${id}`, { method: 'DELETE' });
-            loadTasks();
-        }
-
-        loadTasks();
-    </script>
+    <script src="app.js"></script>
 </body>
 </html>
