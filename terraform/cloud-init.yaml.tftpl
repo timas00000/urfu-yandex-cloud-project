@@ -1,0 +1,44 @@
+#cloud-config
+disable_root: true
+ssh_pwauth: false
+allow_public_ssh_keys: false
+users:
+  - name: vmadmin
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: 'ALL=(ALL) NOPASSWD:ALL'
+    ssh_authorized_keys:
+      - ${jsonencode(ssh_public_key)}
+package_update: true
+packages:
+  - python3-pip
+  - python3-venv
+write_files:
+  - path: /opt/app/requirements.txt
+    permissions: '0644'
+    encoding: b64
+    content: ${requirements_b64}
+  - path: /opt/app/main.py
+    permissions: '0644'
+    encoding: b64
+    content: ${main_py_b64}
+  - path: /etc/systemd/system/taskapp.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=UrFU FastAPI App
+      After=network.target
+      [Service]
+      User=root
+      WorkingDirectory=/opt/app
+      Environment="DB_PATH=/opt/app/tasks.db"
+      Environment="SERVERLESS_FUNCTION_URL=${function_url}"
+      ExecStart=/opt/app/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000
+      Restart=always
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - python3 -m venv /opt/app/venv
+  - /opt/app/venv/bin/pip install --no-cache-dir -r /opt/app/requirements.txt
+  - systemctl daemon-reload
+  - systemctl enable --now taskapp.service

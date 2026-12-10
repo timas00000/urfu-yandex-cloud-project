@@ -1,0 +1,7 @@
+.terraform/
+*.tfstate*
+*.zip
+venv/
+__pycache__/
+*.db
+.terraform.lock.hcl
