@@ -2,6 +2,17 @@
 
 Веб-приложение (CRUD) для управления задачами, развёрнутое в **Yandex Cloud** с использованием **Terraform**, **Cloud-init**, **Object Storage**, **Application Load Balancer**, **Cloud Functions** и **Monium**.
 
+## Демо-стенд
+
+• Рабочий сайт (Frontend в Yandex Object Storage): http://urfu-task-app-2026-b1gu64k1.website.yandexcloud.net
+
+### Схема работы проекта
+
+1. Пользователь открывает статический интерфейс из Yandex Object Storage.
+2. Фронтенд отправляет запросы на Application Load Balancer (ALB).
+3. Балансировщик перенаправляет трафик на ВМ в Compute Cloud (Ubuntu 24.04), где запущен бэкенд на Python FastAPI + SQLite.
+4. При изменении задач бэкенд вызывает Cloud Functions для логирования, а метрики собираются в Monium.
+   
 ## Стек технологий и версии
 - **Frontend:** HTML5, CSS3 (`style.css`), Vanilla JavaScript (`app.js`) — хостинг статики в Yandex Object Storage с явными MIME-типами.
 - **Backend:** Python `3.12`, FastAPI `0.115.6`, Uvicorn `0.34.0`, Pydantic `2.10.4`, httpx `0.28.1`, SQLite `3`.
