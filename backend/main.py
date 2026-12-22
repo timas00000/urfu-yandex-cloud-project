@@ -1,166 +1,266 @@
 import os
-import sqlite3
+import time
 from typing import List, Optional
 import httpx
+import ydb
+import ydb.iam
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-app = FastAPI(title="UrFU Cloud Project API", version="1.0.0")
+app = FastAPI(title="UrFU Digital Campus Access API (Serverless YDB)", version="2.0.0")
 
 app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
-DB_PATH = os.getenv("DB_PATH", "tasks.db")
+YDB_ENDPOINT = os.getenv("YDB_ENDPOINT", "")
+YDB_DATABASE = os.getenv("YDB_DATABASE", "")
 SERVERLESS_FUNCTION_URL = os.getenv("SERVERLESS_FUNCTION_URL", "")
 
+driver: Optional[ydb.Driver] = None
+pool: Optional[ydb.SessionPool] = None
 
-def get_db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+
+def get_ydb_pool() -> ydb.SessionPool:
+    global driver, pool
+    if pool is None:
+        credentials = ydb.iam.MetadataUrlCredentials()
+        driver_config = ydb.DriverConfig(
+            endpoint=YDB_ENDPOINT,
+            database=YDB_DATABASE,
+            credentials=credentials,
+        )
+        driver = ydb.Driver(driver_config)
+        driver.wait(timeout=10, fail_fast=True)
+        pool = ydb.SessionPool(driver)
+    return pool
 
 
 def init_db():
-    with get_db() as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS tasks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                description TEXT DEFAULT '',
-                is_done BOOLEAN NOT NULL DEFAULT 0
-            )
-            """
-        )
-        conn.commit()
+    if not YDB_ENDPOINT or not YDB_DATABASE:
+        print("YDB_ENDPOINT or YDB_DATABASE not set — skipping DB init")
+        return
+
+    session_pool = get_ydb_pool()
+
+    def create_table(session: ydb.Session):
+        session.execute_scheme(
+            """
+            CREATE TABLE IF NOT EXISTS access_passes (
+                id Uint64,
+                room_or_pass Utf8,
+                building Utf8,
+                access_type Utf8,
+                status Utf8,
+                holder Utf8,
+                PRIMARY KEY (id)
+            );
+            """
+        )
+
+    session_pool.retry_operation_sync(create_table)
 
 
 @app.on_event("startup")
 def startup_event():
-    init_db()
+    init_db()
 
 
-class TaskCreate(BaseModel):
-    title: str
-    description: Optional[str] = ""
-    is_done: bool = False
+class AccessCreate(BaseModel):
+    room_or_pass: str
+    building: str = "ИРИТ-РТФ (Мира, 32)"
+    access_type: str = "Ключ от аудитории"
+    status: str = "available"
+    holder: str = ""
 
 
-class TaskUpdate(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
-    is_done: Optional[bool] = None
+class AccessUpdate(BaseModel):
+    room_or_pass: Optional[str] = None
+    building: Optional[str] = None
+    access_type: Optional[str] = None
+    status: Optional[str] = None
+    holder: Optional[str] = None
 
 
-class TaskOut(BaseModel):
-    id: int
-    title: str
-    description: str
-    is_done: bool
+class AccessOut(BaseModel):
+    id: int
+    room_or_pass: str
+    building: str
+    access_type: str
+    status: str
+    holder: str
 
 
-async def notify_serverless(event: str, task_data: dict):
-    if not SERVERLESS_FUNCTION_URL:
-        return
-    try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            await client.post(
-                SERVERLESS_FUNCTION_URL,
-                json={"event": event, "data": task_data},
-            )
-    except Exception as e:
-        print(f"Serverless call failed (ignored): {e}")
+async def notify_serverless(event: str, payload: dict):
+    if not SERVERLESS_FUNCTION_URL:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            await client.post(
+                SERVERLESS_FUNCTION_URL,
+                json={"event": event, "data": payload},
+            )
+    except Exception as e:
+        print(f"Serverless call failed (ignored): {e}")
+
+
+def row_to_dict(row) -> dict:
+    return {
+        "id": int(row.id),
+        "room_or_pass": str(row.room_or_pass),
+        "building": str(row.building),
+        "access_type": str(row.access_type),
+        "status": str(row.status),
+        "holder": str(row.holder),
+    }
 
 
 @app.get("/health")
 def health_check():
-    return {"status": "ok"}
+    return {"status": "ok", "service": "Digital Campus Access", "database": "YDB Serverless"}
 
 
-@app.post("/api/tasks", response_model=TaskOut, status_code=201)
-async def create_task(task: TaskCreate):
-    with get_db() as conn:
-        cursor = conn.execute(
-            "INSERT INTO tasks (title, description, is_done) VALUES (?, ?, ?)",
-            (task.title, task.description, int(task.is_done)),
-        )
-        conn.commit()
-        task_id = cursor.lastrowid
-        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+@app.post("/api/passes", response_model=AccessOut, status_code=201)
+async def create_pass(item: AccessCreate):
+    session_pool = get_ydb_pool()
+    new_id = int(time.time() * 1000)
 
-    result = dict(row)
-    result["is_done"] = bool(result["is_done"])
-    await notify_serverless("task_created", result)
-    return result
+    def callee(session: ydb.Session):
+        query = """
+        DECLARE $id AS Uint64;
+        DECLARE $room_or_pass AS Utf8;
+        DECLARE $building AS Utf8;
+        DECLARE $access_type AS Utf8;
+        DECLARE $status AS Utf8;
+        DECLARE $holder AS Utf8;
 
+        UPSERT INTO access_passes (id, room_or_pass, building, access_type, status, holder)
+        VALUES ($id, $room_or_pass, $building, $access_type, $status, $holder);
+        """
+        prepared = session.prepare(query)
+        session.transaction().execute(
+            prepared,
+            {
+                "$id": new_id,
+                "$room_or_pass": item.room_or_pass,
+                "$building": item.building,
+                "$access_type": item.access_type,
+                "$status": item.status,
+                "$holder": item.holder,
+            },
+            commit_tx=True,
+        )
 
-@app.get("/api/tasks", response_model=List[TaskOut])
-def read_tasks():
-    with get_db() as conn:
-        rows = conn.execute("SELECT * FROM tasks ORDER BY id DESC").fetchall()
-    return [
-        {
-            "id": r["id"],
-            "title": r["title"],
-            "description": r["description"],
-            "is_done": bool(r["is_done"]),
-        }
-        for r in rows
-    ]
-
-
-@app.get("/api/tasks/{task_id}", response_model=TaskOut)
-def read_task(task_id: int):
-    with get_db() as conn:
-        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-    if not row:
-        raise HTTPException(status_code=404, detail="Task not found")
-    return {
-        "id": row["id"],
-        "title": row["title"],
-        "description": row["description"],
-        "is_done": bool(row["is_done"]),
-    }
+    session_pool.retry_operation_sync(callee)
+    result = {
+        "id": new_id,
+        "room_or_pass": item.room_or_pass,
+        "building": item.building,
+        "access_type": item.access_type,
+        "status": item.status,
+        "holder": item.holder,
+    }
+    await notify_serverless("key_or_pass_registered", result)
+    return result
 
 
-@app.put("/api/tasks/{task_id}", response_model=TaskOut)
-def update_task(task_id: int, task: TaskUpdate):
-    with get_db() as conn:
-        existing = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-        if not existing:
-            raise HTTPException(status_code=404, detail="Task not found")
+@app.get("/api/passes", response_model=List[AccessOut])
+def read_all_passes():
+    session_pool = get_ydb_pool()
 
-        new_title = task.title if task.title is not None else existing["title"]
-        new_desc = task.description if task.description is not None else existing["description"]
-        new_done = int(task.is_done) if task.is_done is not None else existing["is_done"]
+    def callee(session: ydb.Session):
+        res = session.transaction().execute(
+            "SELECT id, room_or_pass, building, access_type, status, holder FROM access_passes ORDER BY id DESC;",
+            commit_tx=True,
+        )
+        return [row_to_dict(r) for r in res[0].rows]
 
-        conn.execute(
-            "UPDATE tasks SET title = ?, description = ?, is_done = ? WHERE id = ?",
-            (new_title, new_desc, new_done, task_id),
-        )
-        conn.commit()
-        updated = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-
-    return {
-        "id": updated["id"],
-        "title": updated["title"],
-        "description": updated["description"],
-        "is_done": bool(updated["is_done"]),
-    }
+    return session_pool.retry_operation_sync(callee)
 
 
-@app.delete("/api/tasks/{task_id}")
-def delete_task(task_id: int):
-    with get_db() as conn:
-        existing = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-        if not existing:
-            raise HTTPException(status_code=404, detail="Task not found")
-        conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
-        conn.commit()
-    return {"status": "deleted", "id": task_id}
+@app.get("/api/passes/{item_id}", response_model=AccessOut)
+def read_pass(item_id: int):
+    session_pool = get_ydb_pool()
+
+    def callee(session: ydb.Session):
+        query = """
+        DECLARE $id AS Uint64;
+        SELECT id, room_or_pass, building, access_type, status, holder FROM access_passes WHERE id = $id;
+        """
+        prepared = session.prepare(query)
+        res = session.transaction().execute(prepared, {"$id": item_id}, commit_tx=True)
+        rows = res[0].rows
+        return row_to_dict(rows[0]) if rows else None
+
+    found = session_pool.retry_operation_sync(callee)
+    if not found:
+        raise HTTPException(status_code=404, detail="Access record not found")
+    return found
+
+
+@app.put("/api/passes/{item_id}", response_model=AccessOut)
+async def update_pass(item_id: int, item: AccessUpdate):
+    existing = read_pass(item_id)
+    updated_data = {
+        "id": item_id,
+        "room_or_pass": item.room_or_pass if item.room_or_pass is not None else existing["room_or_pass"],
+        "building": item.building if item.building is not None else existing["building"],
+        "access_type": item.access_type if item.access_type is not None else existing["access_type"],
+        "status": item.status if item.status is not None else existing["status"],
+        "holder": item.holder if item.holder is not None else existing["holder"],
+    }
+
+    session_pool = get_ydb_pool()
+
+    def callee(session: ydb.Session):
+        query = """
+        DECLARE $id AS Uint64;
+        DECLARE $room_or_pass AS Utf8;
+        DECLARE $building AS Utf8;
+        DECLARE $access_type AS Utf8;
+        DECLARE $status AS Utf8;
+        DECLARE $holder AS Utf8;
+
+        UPSERT INTO access_passes (id, room_or_pass, building, access_type, status, holder)
+        VALUES ($id, $room_or_pass, $building, $access_type, $status, $holder);
+        """
+        prepared = session.prepare(query)
+        session.transaction().execute(
+            prepared,
+            {
+                "$id": updated_data["id"],
+                "$room_or_pass": updated_data["room_or_pass"],
+                "$building": updated_data["building"],
+                "$access_type": updated_data["access_type"],
+                "$status": updated_data["status"],
+                "$holder": updated_data["holder"],
+            },
+            commit_tx=True,
+        )
+
+    session_pool.retry_operation_sync(callee)
+    await notify_serverless("access_status_changed", updated_data)
+    return updated_data
+
+
+@app.delete("/api/passes/{item_id}")
+async def delete_pass(item_id: int):
+    existing = read_pass(item_id)
+    session_pool = get_ydb_pool()
+
+    def callee(session: ydb.Session):
+        query = """
+        DECLARE $id AS Uint64;
+        DELETE FROM access_passes WHERE id = $id;
+        """
+        prepared = session.prepare(query)
+        session.transaction().execute(prepared, {"$id": item_id}, commit_tx=True)
+
+    session_pool.retry_operation_sync(callee)
+    await notify_serverless("access_record_deleted", existing)
+    return {"status": "deleted", "id": item_id}

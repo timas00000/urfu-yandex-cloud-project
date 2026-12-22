@@ -1,21 +1,78 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Менеджер задач — Проект УрФУ</title>
-    <link rel="stylesheet" href="style.css">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Digital Campus Access — Учёт ключей и QR-пропусков УрФУ</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://w3.org' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231e3a8a'/%3E%3Ccircle cx='22' cy='32' r='10' fill='none' stroke='%23fbbf24' stroke-width='5'/%3E%3Cpath d='M32 32h20M44 32v8M51 32v6' stroke='%23fbbf24' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 </head>
 <body>
-    <h1>Облачный менеджер задач</h1>
-    <div class="card">
-        <div class="form-group">
-            <input type="text" id="title" placeholder="Название задачи (обязательно)" required>
-            <input type="text" id="desc" placeholder="Описание (необязательно)">
-            <button class="btn-primary" onclick="createTask()">Добавить</button>
-        </div>
-    </div>
-    <div class="card" id="task-list">Загрузка задач...</div>
-    <script src="app.js"></script>
+    <div class="container">
+        <header class="glass-header">
+            <div class="brand">
+                <div class="brand-icon" aria-hidden="true">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="7.5" cy="15.5" r="5.5"/>
+                        <path d="m21 2-9.6 9.6"/>
+                        <path d="m15.5 7.5 3 3L22 7l-3-3"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1>Digital Campus Access</h1>
+                    <p class="subtitle">Облачный журнал ключей и гостевых QR-пропусков · Serverless YDB</p>
+                </div>
+            </div>
+            <div class="stats" id="stats-bar">
+                <span class="stat-pill">Всего: <strong id="stat-total">0</strong></span>
+                <span class="stat-pill stat-ok">На вахте: <strong id="stat-avail">0</strong></span>
+                <span class="stat-pill stat-issued">Выдано: <strong id="stat-issued">0</strong></span>
+            </div>
+        </header>
+
+        <div class="card">
+            <h3>Добавить ключ от аудитории или оформить QR-пропуск</h3>
+            <div class="form-grid">
+                <input type="text" id="pass-room" placeholder="Аудитория или № пропуска (напр. Р-214 или ГОСТ-09)" required>
+                <select id="pass-building">
+                    <option value="ИРИТ-РТФ (Мира, 32)">ИРИТ-РТФ (Мира, 32)</option>
+                    <option value="ГУК (Мира, 19)">ГУК (Мира, 19)</option>
+                    <option value="ИнФО (Мира, 32)">ИнФО (Мира, 32)</option>
+                    <option value="УГИ (Ленина, 51)">УГИ (Ленина, 51)</option>
+                </select>
+                <select id="pass-type">
+                    <option value="Ключ от аудитории">Ключ от аудитории</option>
+                    <option value="Гостевой QR-пропуск">Гостевой QR-пропуск</option>
+                    <option value="Мастер-ключ лаборатории">Мастер-ключ лаборатории</option>
+                </select>
+                <button class="btn-primary" onclick="createPass()">Добавить в реестр</button>
+            </div>
+        </div>
+
+        <div class="toolbar">
+            <input type="text" id="search-input" placeholder="Поиск по аудитории, корпусу или ФИО получателя..." oninput="renderPasses()">
+            <select id="filter-status" onchange="renderPasses()">
+                <option value="all">Все статусы</option>
+                <option value="available">На вахте (свободно)</option>
+                <option value="issued">Выдано на руки</option>
+                <option value="blocked">Заблокировано / утер.</option>
+            </select>
+        </div>
+
+        <div id="passes-list" class="passes-grid">Загрузка журнала доступа из Serverless YDB...</div>
+    </div>
+
+    <div id="qr-modal" class="modal" onclick="closeQrModal(event)">
+        <div class="modal-content">
+            <h3 id="qr-title">Электронный QR-пропуск</h3>
+            <p id="qr-subtitle" class="subtitle"></p>
+            <div id="qr-box"></div>
+            <p class="qr-hint">Предъявите QR-код на турникете или посту охраны</p>
+            <button class="btn-secondary" onclick="document.getElementById('qr-modal').style.display='none'">Закрыть</button>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
 </body>
 </html>
